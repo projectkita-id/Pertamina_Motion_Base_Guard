@@ -98,7 +98,7 @@ class VerifikasiPage(BackgroundPage):
         h.setSpacing(10)
 
         icon_cctv = make_icon_label(header, "icon_cctv.png", "📹", size=28, font_px=18)
-        title_cctv = QLabel("Kamera ANPR")
+        title_cctv = QLabel("Kamera")
         title_cctv.setStyleSheet(f"""
             background: transparent; font-family: '{FONT_FAMILY}';
             font-weight: 600; font-size: 18px; color: #ffffff;
@@ -111,7 +111,7 @@ class VerifikasiPage(BackgroundPage):
             background: transparent; font-family: '{FONT_FAMILY}';
             font-weight: 600; font-size: 15px; color: #ffffff;
         """)
-        # indikator LIVE baru muncul begitu ANPRWorker benar-benar mengirim
+        # indikator LIVE baru muncul begitu CameraWorker benar-benar mengirim
         # frame pertama (lihat set_live()) -- disembunyikan dulu di awal.
         self.live_dot.hide()
         self.live_text.hide()
@@ -121,8 +121,8 @@ class VerifikasiPage(BackgroundPage):
         h.addWidget(self.live_dot)
         h.addWidget(self.live_text)
 
-        # -- body video (placeholder teks loading -- diganti frame asli begitu ANPRWorker jalan) --
-        self.video_label = QLabel("Memuat kamera ANPR...\nMohon tunggu sebentar.")
+        # -- body video (placeholder teks loading -- diganti frame asli begitu CameraWorker jalan) --
+        self.video_label = QLabel("Memuat kamera...\nMohon tunggu sebentar.")
         self.video_label.setAlignment(Qt.AlignCenter)
         self.video_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.video_label.setMinimumHeight(180)
@@ -216,12 +216,7 @@ class VerifikasiPage(BackgroundPage):
         self.plate_input.setPlaceholderText("Contoh: B 1234 ABC")
         self.plate_input.setAlignment(Qt.AlignCenter)
         self.plate_input.setFixedHeight(64)
-        # ClickFocus -- kursor/keyboard fokus HANYA aktif kalau kolom ini
-        # benar-benar diklik operator. Kalau tidak diset begini, Qt bisa
-        # otomatis kasih fokus ke kolom ini pas window pertama dibuka,
-        # dan itu bikin auto_fill_plate() (di bawah) SELALU mengira operator
-        # "sedang mengetik manual" sehingga hasil OCR tidak pernah
-        # otomatis mengisi kolom ini.
+        # ClickFocus -- kolom ini baru fokus kalau diklik operator.
         self.plate_input.setFocusPolicy(Qt.ClickFocus)
         self.plate_input.setStyleSheet(f"""
             font-family: '{FONT_FAMILY}'; font-size: 20px;
@@ -299,32 +294,28 @@ class VerifikasiPage(BackgroundPage):
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
-    # Dipanggil dari main.py (MainWindow), disambungkan ke ANPRWorker
+    # Dipanggil dari main.py (MainWindow), disambungkan ke CameraWorker
     # ------------------------------------------------------------------
     def update_frame(self, cv_frame):
-        """Tampilkan 1 frame hasil ANPRWorker (sudah ada overlay box+teks plat)."""
+        """Tampilkan 1 frame dari CameraWorker."""
         render_cv_frame(self.video_label, cv_frame)
 
     def set_live(self, active: bool):
         """Tampilkan/sembunyikan indikator LIVE -- dipanggil dari main.py
-        setiap kali ANPRWorker benar-benar mengirim frame (jadi bukan
+        setiap kali CameraWorker benar-benar mengirim frame (jadi bukan
         sekadar 'thread sudah start', tapi 'video sudah benar-benar jalan')."""
         self.live_dot.setVisible(active)
         self.live_text.setVisible(active)
 
-    def auto_fill_plate(self, text: str):
-        """
-        Auto-isi input plat dari hasil OCR realtime -- TAPI tidak menimpa
-        kalau operator sedang aktif mengetik manual di kolom ini
-        (dicek lewat hasFocus()), sama seperti perilaku di ui.py.
-        """
-        if text and text.strip() and not self.plate_input.hasFocus():
-            self.plate_input.setText(text)
+    def show_error(self, message):
+        """Tampilkan pesan error worker (mis. kamera tidak bisa dibuka) di area video."""
+        self.set_live(False)
+        self.video_label.setText(message)
 
     def reset_view(self):
         """Dipanggil saat tombol Reset ditekan -- kosongkan input & video."""
         self.plate_input.clear()
-        self.video_label.setText("Memuat kamera ANPR...\nMohon tunggu sebentar.")
+        self.video_label.setText("Memuat kamera...\nMohon tunggu sebentar.")
         self.set_live(False)
 
     def _handle_reset(self):

@@ -33,7 +33,7 @@ pasangan NAIK/TURUN palsu.
 Status dihitung dari "adakah orang di zona" (bukan dari ID pelacak), jadi tetap benar
 walau ID pelacak berganti saat petugas terhalang tangga/tangki.
 
-Pemakaian (lihat widgets/workers.py -> PostureWorker.run):
+Pemakaian (lihat detection/amt_detector.py):
 
     tc = TankClimbMonitor(save_dir="captured_tags")
     ...
@@ -79,6 +79,12 @@ LINE_COLOR = (0, 200, 255)     # BGR -- oranye
 CROSS_MEM_SEC = 2.0            # bukti melintas berlaku bila posisi sebelumnya di sisi seberang terlihat <= ini
 CROSS_RADIUS_FRAC = 0.30       # ...dan jaraknya <= pecahan ini x tinggi frame (kira-kira 1 langkah petugas)
 
+# True = status ditentukan dari POSISI SAAT INI (sudah di atas / sudah di bawah garis), tanpa perlu melihat
+# AMT menyeberang garis. AMT yang SUDAH di atas saat program mulai langsung terhitung NAIK, dan AMT yang
+# SUDAH di bawah (di jalur tangga) langsung terhitung TURUN. False = perilaku lama (wajib ada bukti menyeberang).
+# CATATAN: orang lain yang berdiri di sisi atas garis (bukan AMT) juga akan memicu NAIK -- geser TANK_LINE bila perlu.
+LINE_POSITION_ONLY = True
+
 # --- mode "zone" (cara lama) ----------------------------------------------------------
 # Zona atas tangki, dalam PECAHAN lebar/tinggi frame (x/W, y/H) -> tidak tergantung resolusi.
 # (Nilai piksel pada frame 1920x1080 tertulis di komentar.)
@@ -106,12 +112,12 @@ SHOW_ZONE = True               # gambar zona di video (False = sembunyikan)
 ZONE_COLOR = (0, 200, 255)     # BGR -- oranye (zona atas tangki)
 LADDER_COLOR = (200, 200, 0)   # BGR -- cyan gelap (jalur tangga)
 # Indikator status di video digambar SEPERTI INDIKATOR FPS: teks putih polos, tanpa kotak warna
-# (skala/tebal/font sama dengan v6.FPSMeter.draw).
+# (skala/tebal/font sama dengan indikator FPS).
 TEXT_SCALE = 0.7
 TEXT_THICK = 2
 TEXT_COLOR = (255, 255, 255)
 TEXT_ROW_H = 30                # jarak antar baris indikator (px)
-TEXT_ANCHOR = "left"           # "left" = di bawah teks FPS (kiri atas): FPS / HANDRAIL / AMT
+TEXT_ANCHOR = "left"           # "left" = rata kiri, di pojok kiri atas (FPS ada di kanan atas)
 INDICATOR_UP = "AMT: DI ATAS TANGKI"
 INDICATOR_DOWN = "AMT: TIDAK DI ATAS TANGKI"
                                # "right" = rata kanan di pojok kanan atas (bisa menimpa jam bawaan kamera)
@@ -215,10 +221,17 @@ class TankClimbMonitor:
             return any((t - ht) <= max_age and (ht < t) and (hx - pt[0]) ** 2 + (hy - pt[1]) ** 2 <= radius ** 2
                        for ht, hx, hy in hist)
 
-        asc = [p for p in above if near(self._hist_below, p, r, CROSS_MEM_SEC)
-               or near(self._hist_asc, p, r_cont, 1.0)]
-        desc = [p for p in below if near(self._hist_above, p, r, CROSS_MEM_SEC)
-                or near(self._hist_desc, p, r_cont, 1.0)]
+        if LINE_POSITION_ONLY:
+            # posisi saja: semua orang di atas garis = "di atas tangki"; di bawah garis dihitung "turun" HANYA
+            # kalau berada di jalur tangga (LADDER_ZONE) -- orang yang sekadar lewat di lapangan tidak ikut.
+            ladder = self._poly_px(shape, "ladder")
+            asc = list(above)
+            desc = [p for p in below if cv2.pointPolygonTest(ladder, (float(p[0]), float(p[1])), False) >= 0]
+        else:
+            asc = [p for p in above if near(self._hist_below, p, r, CROSS_MEM_SEC)
+                   or near(self._hist_asc, p, r_cont, 1.0)]
+            desc = [p for p in below if near(self._hist_above, p, r, CROSS_MEM_SEC)
+                    or near(self._hist_desc, p, r_cont, 1.0)]
 
         keep = lambda hist: [e for e in hist if (t - e[0]) <= CROSS_MEM_SEC]
         self._hist_above = keep(self._hist_above) + [(t, x, y) for x, y in above]
@@ -322,7 +335,7 @@ class TankClimbMonitor:
         """
         Gambar garis pembagi (mode "line") atau zona (mode "zone") + indikator status ke frame
         ANOTASI, in-place. Indikator = teks putih polos seperti indikator FPS (lihat TEXT_ANCHOR);
-        row = urutan indikator (0 = handrail, 1 = indikator ini).
+        row = urutan baris indikator; -1 = baris paling atas.
         """
         h, w = frame.shape[:2]
         if SHOW_ZONE:

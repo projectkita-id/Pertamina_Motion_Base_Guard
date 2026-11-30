@@ -1,6 +1,6 @@
 """
 Deteksi orang + klasifikasi postur (Berdiri / Menunduk / Jongkok)
-menggunakan YOLOv8-pose (pretrained, tanpa training tambahan).
+dari keypoint YOLOv8-pose (inferensinya ada di detection/pose_engine.py).
 
 Pendekatan:
 1. YOLOv8-pose mendeteksi orang + 17 keypoint tubuh (format COCO).
@@ -14,9 +14,7 @@ Index keypoint COCO (urutan output YOLOv8-pose):
 13: left_knee, 14: right_knee, 15: left_ankle, 16: right_ankle
 """
 
-import cv2
 import numpy as np
-from ultralytics import YOLO
 
 KP = {
     "l_shoulder": 5, "r_shoulder": 6,
@@ -104,68 +102,3 @@ SKELETON = [
     (5, 7), (7, 9), (6, 8), (8, 10),
     (11, 13), (13, 15), (12, 14), (14, 16),
 ]
-
-
-def process_frame(model, frame, conf=0.25):
-    results = model(frame, conf=conf, verbose=False)[0]
-    annotated = frame.copy()
-
-    if results.keypoints is None:
-        return annotated, []
-
-    detections = []
-    kpts_all = results.keypoints.xy.cpu().numpy()
-    confs_all = results.keypoints.conf.cpu().numpy() if results.keypoints.conf is not None else None
-    boxes = results.boxes
-
-    for i in range(len(kpts_all)):
-        kpts = kpts_all[i]
-        confs = confs_all[i] if confs_all is not None else np.ones(len(kpts))
-        label, main_angle, tier, detail = classify_posture(kpts, confs)
-
-        box_conf = float(boxes.conf[i]) if boxes is not None else None
-        x1, y1, x2, y2 = boxes.xyxy[i].cpu().numpy() if boxes is not None else (0, 0, 0, 0)
-
-        detections.append({
-            "label": label,
-            "angle": main_angle,
-            "tier": tier,
-            "detail": detail,
-            "bbox": (x1, y1, x2, y2),
-            "conf": box_conf,
-        })
-
-        color = COLORS.get(label, (200, 200, 200))
-        cv2.rectangle(annotated, (int(x1), int(y1)), (int(x2), int(y2)), color, 2)
-
-        # gambar skeleton
-        for p1, p2 in SKELETON:
-            if confs[p1] > CONF_THRESHOLD and confs[p2] > CONF_THRESHOLD:
-                pt1 = tuple(kpts[p1].astype(int))
-                pt2 = tuple(kpts[p2].astype(int))
-                cv2.line(annotated, pt1, pt2, color, 2)
-        for j, (x, y) in enumerate(kpts):
-            if confs[j] > CONF_THRESHOLD:
-                cv2.circle(annotated, (int(x), int(y)), 3, color, -1)
-
-        text = f"{label if label else 'Tidak jelas'} ({detail})"
-        cv2.putText(annotated, text, (int(x1), max(int(y1) - 10, 15)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
-
-    return annotated, detections
-
-
-if __name__ == "__main__":
-    import sys
-
-    model_name = sys.argv[2] if len(sys.argv) > 2 else "yolov8m-pose.pt"
-    model = YOLO(model_name)
-    image_path = sys.argv[1] if len(sys.argv) > 1 else "frames/f03.jpg"
-    frame = cv2.imread(image_path)
-    annotated, detections = process_frame(model, frame, conf=0.15)
-
-    out_path = "posture_result.jpg"
-    cv2.imwrite(out_path, annotated)
-    print(f"Saved: {out_path}")
-    for d in detections:
-        print(d["label"], d["angle"], f"tier={d['tier']}", d["detail"])

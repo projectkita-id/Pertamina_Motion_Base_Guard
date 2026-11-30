@@ -125,5 +125,5 @@ def render_cv_frame(label: QLabel, frame):
     pixmap = cv_to_qpixmap(frame)
     label.setPixmap(pixmap.scaled(
         max(1, label.width()), max(1, label.height()),
-        Qt.KeepAspectRatio, Qt.SmoothTransformation
+        Qt.KeepAspectRatio, Qt.FastTransformation
     ))

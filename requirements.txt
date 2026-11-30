@@ -1,0 +1,9 @@
+# Python 3.6 / JetPack 4.x
+# PyQt5 dan OpenCV SEBAIKNYA lewat apt (bawaan JetPack, sudah terkompilasi untuk ARM64):
+#     sudo apt-get install python3-pyqt5 python3-opencv python3-numpy
+# Sisanya lewat pip:
+numpy
+requests        # upload ke REST API
+# onnxruntime-gpu      # model pose: wheel Jetson Zoo untuk JetPack 4 / Python 3.6 (atau 'onnxruntime' untuk CPU)
+# pycuda               # hanya untuk model .engine (TensorRT); 'tensorrt' bawaan JetPack
+# onvif-zeep         # hanya kalau CAMERA_SOURCE = "onvif" (CCTV via ONVIF):  pip3 install onvif-zeep

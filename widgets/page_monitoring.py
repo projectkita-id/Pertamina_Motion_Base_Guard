@@ -3,6 +3,7 @@ Halaman 'Monitoring Plat & Postur' - versi REFLOW (lihat catatan di
 page_verifikasi.py untuk penjelasan pendekatannya).
 """
 import os
+import cv2
 from PyQt5.QtCore import Qt, QTimer, QDateTime, QSize, QRectF, pyqtSignal
 from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor, QFont, QFontMetricsF
 from PyQt5.QtWidgets import (
@@ -135,6 +136,8 @@ def show_image_preview_dialog(parent, title, image_source, info_text=None, overl
 # Nama baris status AMT (Awak Mobil Tangki) di daftar Status -- ubah di sini kalau ejaan/namanya berubah.
 LABEL_NAIK_TANGKI = "AMT Naik Tangki"
 LABEL_TURUN_TANGKI = "AMT Turun Tangki"
+LABEL_GATE_IN = "Gate In"
+LABEL_GATE_OUT = "Gate Out"
 
 
 class TagRowWidget(QFrame):
@@ -216,7 +219,7 @@ class FillListWidget(QListWidget):
         f = QFont(FONT_FAMILY)
         f.setPixelSize(100)
         f.setBold(bold)
-        w100 = QFontMetricsF(f).horizontalAdvance(text)           # lebar teks pada 100 px
+        w100 = QFontMetricsF(f).width(text)           # lebar teks pada 100 px
         if w100 <= 0 or max_width <= 0:
             return wanted_px
         fit = int(max_width * 0.97 / (w100 / 100.0))              # 3% sisa supaya tidak mepet
@@ -233,7 +236,7 @@ class FillListWidget(QListWidget):
         if not row.duration_lbl.isHidden():
             f_dur = QFont(FONT_FAMILY)
             f_dur.setPixelSize(int(self.BASE_DURATION_FONT * scale))
-            avail -= 12 + int(self.BASE_CLOCK_ICON * scale) + 4 + QFontMetricsF(f_dur).horizontalAdvance(row.duration_lbl.text())
+            avail -= 12 + int(self.BASE_CLOCK_ICON * scale) + 4 + QFontMetricsF(f_dur).width(row.duration_lbl.text())
         return avail
 
     def _row_date_px(self, row: QWidget, scale: float, row_w: int) -> int:
@@ -317,17 +320,17 @@ class MonitoringPage(BackgroundPage):
         self._on_kembali = on_kembali
         self._on_plate_corrected = on_plate_corrected
         self.tag_records = []  # list of dict -- diisi oleh add_tag(), dibaca saat upload
-        # capture "Handrail Aktif" -- SENGAJA terpisah dari tag_records karena
-        # tag_records-lah yang di-upload ke backend (kontrak API cuma mengenal tag).
-        # Handrail hanya ditampilkan di daftar (digabung urut waktu lewat _seq).
-        self.handrail_records = []
         # capture "Naik Tangki" (petugas naik ke atas tangki) -- juga terpisah dari tag_records;
         # dikirim ke database lewat parameter sendiri saat upload (kolom di tabel verifikasi).
         self.tank_climb_records = []
         # capture "AMT Turun Tangki" (AMT terlihat turun dari tangki) -- juga terpisah dari tag_records;
         # dikirim ke database lewat parameter sendiri (tank_descend_records) saat upload.
         self.tank_descend_records = []
-        self._seq = 0  # penanda urutan masuk (tag, handrail, naik tangki) -- untuk menggabung daftar
+        # foto Gate In (saat Verifikasi di halaman Verifikasi ditekan) & Gate Out (saat Verifikasi di
+        # halaman Monitoring ditekan) -- tampil sebagai baris STATUS; file-nya dikirim main.py.
+        self.gate_in_record = None
+        self.gate_out_record = None
+        self._seq = 0  # penanda urutan masuk (tag, naik tangki, turun tangki) -- untuk menggabung daftar
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 24, 28, 24)
@@ -463,6 +466,11 @@ class MonitoringPage(BackgroundPage):
         self.live_dot.setVisible(active)
         self.live_text.setVisible(active)
 
+    def show_error(self, message):
+        """Tampilkan pesan error worker (mis. sumber video tidak bisa dibuka) di area video."""
+        self.set_live(False)
+        self.video_label.setText(message)
+
     # ------------------------------------------------------------------
     # KOLOM KANAN: panel jam, panel plat, daftar tag, tombol
     # ------------------------------------------------------------------
@@ -565,7 +573,7 @@ class MonitoringPage(BackgroundPage):
         vbox.addLayout(label_row)
 
         # sengaja BUKAN read-only -- operator boleh merevisi/mengoreksi
-        # nilai plat di sini sebelum di-upload (mis. salah baca OCR).
+        # nilai plat di sini sebelum di-upload (mis. salah ketik di halaman Verifikasi).
         # Font diperbesar & bold + kotaknya lebih tinggi supaya lebih
         # gampang dibaca dari jarak jauh (mis. dilihat operator gate).
         self.plate_input = QLineEdit()
@@ -602,7 +610,8 @@ class MonitoringPage(BackgroundPage):
         new_plate = self.plate_input.text().strip() or "TANPA_PLAT"
 
         changed = False
-        for r in self.tag_records + self.handrail_records + self.tank_climb_records + self.tank_descend_records:
+        for r in (self.tag_records + self.tank_climb_records + self.tank_descend_records
+                  + [g for g in (self.gate_in_record, self.gate_out_record) if g]):
             if r.get("plate") != new_plate:
                 r["plate"] = new_plate
                 changed = True
@@ -619,6 +628,33 @@ class MonitoringPage(BackgroundPage):
         self._plate_image_path = path
         self._plate_captured_at = captured_at
         self.btn_preview_plate.setEnabled(bool(path and os.path.exists(path)))
+        self._set_gate_record("in", path, captured_at)
+
+    def set_gate_out(self, path, captured_at=None):
+        """Dipanggil main.py setelah foto Gate Out diambil (tombol Verifikasi di Monitoring ditekan)."""
+        self._set_gate_record("out", path, captured_at)
+
+    def _set_gate_record(self, which, path, captured_at):
+        """Buat/ganti baris status Gate In ("in") atau Gate Out ("out"). path kosong -> baris dihapus."""
+        rec = None
+        if path and os.path.exists(path):
+            thumb = None
+            img = cv2.imread(path)
+            if img is not None:
+                h, w = img.shape[:2]
+                k = 120.0 / max(h, w)
+                thumb = cv2.resize(img, (max(1, int(w * k)), max(1, int(h * k))))
+            self._seq += 1
+            rec = {
+                "time": (captured_at or QDateTime.currentDateTime().toPyDateTime()).strftime("%Y-%m-%d %H:%M:%S"),
+                "plate": self.plate_input.text().strip() or "TANPA_PLAT",
+                "thumb": thumb, "filepath": path, "_seq": self._seq,
+            }
+        if which == "in":
+            self.gate_in_record = rec
+        else:
+            self.gate_out_record = rec
+        self._rebuild_tag_list()
 
     def clear_plate_image(self):
         self._plate_image_path = None
@@ -678,7 +714,7 @@ class MonitoringPage(BackgroundPage):
              90x60), "filepath" (path foto tersimpan di captured_tags/),
              "after_filepath" & "after_thumb" (OPSIONAL -- capture KEDUA:
              crop area ROI setelah tag terpasang, lihat
-             detection/pose/tag_roi_capture.py)}
+             detection/null_detector.py)}
 
         Satu tag = satu record, tapi di daftar tampil sebagai 2 BARIS
         terpisah: "Dry Check #n" (capture pertama, saat memasang) dan
@@ -700,34 +736,13 @@ class MonitoringPage(BackgroundPage):
         self.tag_records.insert(0, tag_data)
         self._rebuild_tag_list()
 
-    def add_handrail(self, handrail_data: dict):
-        """
-        Dipanggil dari main.py setiap kali PostureWorker mengirim
-        handrail_capture_signal (handrail terdeteksi NAIK = aktif).
-        handrail_data berisi:
-            {"time", "plate", "thumb" (ndarray BGR kecil), "filepath", "prob"}
-        "Handrail Aktif" adalah STATUS (bukan item bernomor seperti tag), jadi
-        barisnya tampil tanpa "#n". Tidak ikut di tag_records; dikirim ke
-        database lewat parameter terpisah (handrail_records) saat upload.
-        """
-        data = dict(handrail_data)
-        self._seq += 1
-        data["_seq"] = self._seq
-        self.handrail_records.insert(0, data)
-        self._rebuild_tag_list()
-
-    def remove_handrail(self, handrail_data: dict):
-        """Hapus 1 capture handrail dari daftar."""
-        self.handrail_records = [r for r in self.handrail_records if r is not handrail_data]
-        self._rebuild_tag_list()
-
     def add_tank_climb(self, climb_data: dict):
         """
         Dipanggil dari main.py setiap kali PostureWorker mengirim tank_climb_signal
         (petugas terdeteksi NAIK ke atas tangki). climb_data berisi:
             {"time", "plate", "thumb" (ndarray BGR kecil), "filepath",
              "video_time" (OPSIONAL, "mm:ss" -- hanya kalau sumbernya file video)}
-        Sama seperti handrail: STATUS (tanpa nomor), tidak masuk tag_records, dan dikirim ke
+        STATUS (tanpa nomor), tidak masuk tag_records, dan dikirim ke
         database lewat parameter terpisah (tank_climb_records) saat upload.
         """
         data = dict(climb_data)
@@ -761,12 +776,13 @@ class MonitoringPage(BackgroundPage):
         self._rebuild_tag_list()
 
     def clear_tags(self):
-        """Kosongkan daftar tag, handrail & naik tangki di layar (dipakai saat Reset & setelah upload berhasil)."""
+        """Kosongkan daftar tag, naik tangki & turun tangki di layar (dipakai saat Reset & setelah upload berhasil)."""
         self.tag_list.clear()
         self.tag_records.clear()
-        self.handrail_records.clear()
         self.tank_climb_records.clear()
         self.tank_descend_records.clear()
+        self.gate_in_record = None
+        self.gate_out_record = None
 
     def remove_tag(self, tag_data: dict, kind: str = "dry"):
         """
@@ -800,19 +816,20 @@ class MonitoringPage(BackgroundPage):
     def _rebuild_tag_list(self):
         """Gambar ulang seluruh daftar tag dari self.tag_records (urutan dipertahankan)."""
         self.tag_list.clear()
-        # tag, handrail & naik tangki digabung, yang paling baru di atas (urut _seq menurun)
+        # tag, naik & turun tangki digabung, yang paling baru di atas (urut _seq menurun)
         entries = ([("tag", r) for r in self.tag_records]
-                   + [("handrail", r) for r in self.handrail_records]
                    + [("climb", r) for r in self.tank_climb_records]
-                   + [("descend", r) for r in self.tank_descend_records])
+                   + [("descend", r) for r in self.tank_descend_records]
+                   + [(k, r) for k, r in (("gatein", self.gate_in_record),
+                                          ("gateout", self.gate_out_record)) if r])
         entries.sort(key=lambda e: e[1].get("_seq", 0), reverse=True)
         for entry_type, data in entries:
-            if entry_type == "handrail":
-                kinds = ["handrail"]
-            elif entry_type == "climb":
+            if entry_type == "climb":
                 kinds = ["climb"]
             elif entry_type == "descend":
                 kinds = ["descend"]
+            elif entry_type in ("gatein", "gateout"):
+                kinds = [entry_type]
             else:
                 # urutan per tag: Dry Check (capture 1) lalu Installed (capture 2). Baris yang
                 # fotonya sudah dihapus (lihat remove_tag) tidak ikut ditampilkan lagi.
@@ -831,12 +848,20 @@ class MonitoringPage(BackgroundPage):
         Tampilkan foto ukuran penuh saat barisnya diklik.
         kind = "dry"       -> foto Dry Check (capture pertama, saat memasang)
                "installed" -> foto Installed (capture kedua, crop ROI)
-               "handrail"  -> foto Handrail Aktif (handrail terdeteksi naik)
                "climb"     -> foto AMT Naik Tangki (AMT terdeteksi naik ke atas tangki)
                "descend"   -> foto AMT Turun Tangki (AMT terlihat turun dari tangki)
         """
         self._sync_plate_correction_to_tags()  # jaring pengaman -- pastikan datanya paling baru
         plate = tag_data.get("plate", "-")
+        if kind in ("gatein", "gateout"):
+            label = LABEL_GATE_IN if kind == "gatein" else LABEL_GATE_OUT
+            waktu = tag_data.get("time", "-")
+            show_image_preview_dialog(
+                self, f"Preview - Plat {plate} - {label}", tag_data.get("filepath"),
+                f"Plat: {plate}    |    {label}    |    Waktu: {waktu}",
+                overlay_lines=[f"Plat: {plate}", label.upper(), f"Waktu: {waktu}"],
+            )
+            return
         if kind in ("climb", "descend"):
             label = LABEL_NAIK_TANGKI if kind == "climb" else LABEL_TURUN_TANGKI
             waktu = tag_data.get("time", "-")
@@ -848,15 +873,6 @@ class MonitoringPage(BackgroundPage):
                 f"Plat: {plate}    |    {label}    |    Waktu: {waktu_txt}",
                 overlay_lines=[f"Plat: {plate}", f"{label.upper()}", f"Waktu: {waktu}"]
                 + ([f"Video: {vt}"] if vt else []),
-            )
-            return
-        if kind == "handrail":
-            waktu = tag_data.get("time", "-")
-            show_image_preview_dialog(
-                self, f"Preview - Plat {plate} - Handrail Aktif",
-                tag_data.get("filepath"),
-                f"Plat: {plate}    |    Handrail Aktif    |    Waktu: {waktu}",
-                overlay_lines=[f"Plat: {plate}", "Handrail: AKTIF", f"Waktu: {waktu}"],
             )
             return
         tag_num = tag_data.get("tag_num", "?")
@@ -898,16 +914,17 @@ class MonitoringPage(BackgroundPage):
         1 baris = 1 foto.
         kind "dry"       -> "Dry Check #n"  (capture pertama, saat memasang tag) -- "Pengecekan <waktu>" + durasi
         kind "installed" -> "Installed #n"  (capture kedua, crop ROI setelah terpasang) -- "Terpasang <waktu>", TANPA durasi
-        kind "handrail"  -> "Handrail Aktif" (status; handrail terdeteksi naik, tanpa nomor)
         kind "climb"     -> "AMT Naik Tangki"  (status; AMT naik ke atas tangki, tanpa nomor)
         kind "descend"   -> "AMT Turun Tangki" (status; AMT turun dari tangki, tanpa nomor)
         """
         is_installed = (kind == "installed")
-        is_handrail = (kind == "handrail")
         is_climb = (kind == "climb")
         is_descend = (kind == "descend")
-        is_status = is_handrail or is_climb or is_descend   # baris STATUS: tanpa nomor "#n"
-        kind_label = ("Handrail Aktif" if is_handrail else LABEL_NAIK_TANGKI if is_climb
+        is_gate = kind in ("gatein", "gateout")
+        is_status = is_climb or is_descend or is_gate   # baris STATUS: tanpa nomor "#n"
+        kind_label = (LABEL_GATE_IN if kind == "gatein"
+                      else LABEL_GATE_OUT if kind == "gateout"
+                      else LABEL_NAIK_TANGKI if is_climb
                       else LABEL_TURUN_TANGKI if is_descend
                       else "Installed" if is_installed else "Dry Check")
         plate = tag_data.get("plate", "-")
@@ -949,13 +966,15 @@ class MonitoringPage(BackgroundPage):
             font-weight: 600; font-size: 13px; color: #000000;
         """)
         if is_climb:
-            # tanggal + jam naik tangki dalam SATU baris teks (seperti baris Handrail) -- kolom jam terpisah
+            # tanggal + jam naik tangki dalam SATU baris teks -- kolom jam terpisah
             # di kanan memakan ~140 px sampai nama & tanggal terpotong di panel yang sempit.
             date_txt = f"Naik {time_str}"
         elif is_descend:
             date_txt = f"Turun {time_str}"
-        elif is_handrail:
-            date_txt = f"Aktif {time_str}"
+        elif kind == "gatein":
+            date_txt = f"Masuk {time_str}"
+        elif kind == "gateout":
+            date_txt = f"Keluar {time_str}"
         elif is_installed:
             date_txt = f"Terpasang {time_str}"       # foto SETELAH tag terpasang
         else:
@@ -979,7 +998,7 @@ class MonitoringPage(BackgroundPage):
         duration_row.addWidget(clock_icon)
         duration_row.addWidget(duration_lbl)
         if is_status or is_installed:
-            # handrail & naik tangki tidak punya "durasi pemasangan"; foto Installed juga tidak
+            # naik/turun tangki tidak punya "durasi pemasangan"; foto Installed juga tidak
             # (durasi hanya ditampilkan di baris Dry Check) -> tanpa kolom kanan
             clock_icon.hide()
             duration_lbl.hide()
@@ -992,7 +1011,7 @@ class MonitoringPage(BackgroundPage):
         # Tombol hapus per BARIS -- menghapus foto baris itu saja (Dry Check atau Installed),
         # bukan seluruh tag. Tag (nomornya) baru hilang kalau kedua fotonya sudah tidak ada.
         delete_btn.setToolTip(
-            "Hapus capture handrail ini" if is_handrail else
+            "" if is_gate else
             "Hapus capture naik tangki ini" if is_climb else
             "Hapus capture turun tangki ini" if is_descend else
             (f"Hapus foto Installed #{tag_num} (Dry Check #{tag_num} tetap ada)" if is_installed else
@@ -1006,8 +1025,9 @@ class MonitoringPage(BackgroundPage):
             }
             QPushButton:hover { background-color: #f8c9c4; }
         """)
-        if is_handrail:
-            delete_btn.clicked.connect(lambda: self.remove_handrail(tag_data))
+        if is_gate:
+            delete_btn.setEnabled(False)       # foto gate selalu ikut terkirim -- tidak bisa dihapus manual
+            delete_btn.setVisible(False)
         elif is_climb:
             delete_btn.clicked.connect(lambda: self.remove_tank_climb(tag_data))
         elif is_descend:

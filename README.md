@@ -1,181 +1,259 @@
-# Monitoring Plat & Postur — Pertamina Patra Niaga
+# Monitoring Postur — Pertamina Patra Niaga
 
-Aplikasi desktop (PyQt5) untuk memantau kendaraan yang masuk lewat
-**deteksi plat nomor otomatis (ANPR)** dan **deteksi postur + pemasangan
-tag keselamatan** secara realtime, memakai YOLOv8 + OpenCV.
+Aplikasi desktop berbasis **PyQt5** untuk monitoring aktivitas kendaraan dan personel di area operasional Pertamina Patra Niaga.
 
 <p align="center">
   <img src="assets/app_icon.png" width="96" alt="App icon">
 </p>
 
+
+Aplikasi mengintegrasikan deteksi postur tubuh, monitoring pemasangan safety tag, serta aktivitas AMT naik dan turun tangki secara realtime menggunakan **YOLOv8-Pose, ONNX Runtime, dan TensorRT**.
+
+Dirancang untuk berjalan pada perangkat dengan keterbatasan resource, khususnya **NVIDIA Jetson Nano 4GB dengan JetPack 4**, menggunakan Python 3.6 tanpa ketergantungan runtime pada Ultralytics, PyTorch, maupun EasyOCR.
+
 ---
 
 ## ✨ Fitur
 
-- **ANPR (Automatic Number Plate Recognition)**
-  Deteksi lokasi plat nomor pakai YOLOv8 custom, dibaca teksnya pakai
-  EasyOCR, dinormalisasi ke format plat Indonesia (`B 1234 ABC`), dan
-  distabilkan pakai voting antar-frame supaya teks yang ditampilkan tidak
-  "kedip-kedip" berubah tiap frame.
+- **Monitoring Kamera Realtime**
+  - Mendukung CCTV melalui RTSP.
+  - Mendukung koneksi kamera menggunakan ONVIF.
+  - Mendukung video lokal untuk pengujian dan demonstrasi.
+  - Pemrosesan frame menggunakan worker berbasis QThread agar UI tetap responsif.
 
-- **Deteksi Postur & Tracking Tag**
-  Deteksi orang + 17 keypoint tubuh (YOLOv8-pose), klasifikasi postur
-  (Berdiri / Menunduk / Jongkok) berdasarkan sudut lutut & pinggang, lalu
-  melacak durasi tag keselamatan terpasang — otomatis meng-capture foto
-  begitu proses pemasangan selesai.
+- **Deteksi Postur & Safety Tag**
+  - Deteksi person menggunakan YOLOv8-Pose.
+  - Klasifikasi postur berdasarkan 17 keypoint tubuh.
+  - Monitoring proses Dry Check dan pemasangan tag.
+  - Deteksi area ROI untuk mengidentifikasi status Installed.
+  - Pengambilan gambar otomatis untuk setiap aktivitas yang terdeteksi.
 
-- **Indikator FPS realtime** di kedua kamera (ANPR & Postur), supaya
-  gampang lihat apakah model masih jalan lancar di perangkat yang dipakai.
+- **Monitoring Aktivitas AMT**
+  - Deteksi AMT naik tangki (Climb).
+  - Deteksi AMT turun tangki (Descend).
+  - Menggunakan garis pembatas tangki (`TANK_LINE`) untuk menentukan arah pergerakan.
+  - Tracking aktivitas berdasarkan posisi person pada video.
 
-- **UI Desktop 2 Halaman**
-  - **Verifikasi** — video live kamera ANPR, auto-isi nomor plat, koreksi
-    manual kalau OCR salah baca.
-  - **Monitoring** — video live kamera deteksi postur, daftar tag yang
-    tertangkap (bisa di-preview ukuran penuh & dihapus dengan renumbering
-    otomatis), nomor plat bisa direvisi lagi sebelum diproses lebih lanjut.
+- **Deteksi Berbasis ONNX Runtime / TensorRT**
+  - Mendukung model YOLOv8-Pose dalam format `.onnx`.
+  - Mendukung TensorRT `.engine` untuk akselerasi GPU NVIDIA.
+  - Tidak memerlukan instalasi Ultralytics atau PyTorch pada perangkat deployment.
+  - Mesin deteksi dapat diganti melalui konfigurasi `DETECTOR_MODULE`.
 
-- **Responsif** — layout reflow, bisa di-resize/maximize/fullscreen bebas,
-  mendukung mode kios (`--kiosk`) untuk layar kecil (mis. Jetson Nano +
-  panel 7").
+- **Integrasi REST API**
+  - Upload data inspeksi ke backend.
+  - Mengirim foto aktivitas beserta metadata.
+  - Mendukung aktivitas GateIn, Climb, DryCheck, Sealing, Descend, dan GateOut.
+  - Mendukung API key melalui environment variable.
+  - Debugging request dan response API.
 
-- **Ringan** — cuma 1 model AI yang aktif dalam satu waktu. ANPR otomatis
-  berhenti begitu plat sudah diproses (tombol "Verifikasi"/"Monitoring" di
-  halaman Verifikasi), baru setelah itu deteksi postur mulai jalan —
-  tidak pernah dua-duanya menyala bersamaan.
+- **UI Desktop PyQt5**
+  - **Verifikasi** — preview kamera, input nomor plat secara manual, dan pengambilan foto kendaraan.
+  - **Monitoring** — preview kamera deteksi, daftar aktivitas Dry Check, Installed, AMT naik, dan AMT turun.
+  - **Reset** — menghentikan proses monitoring dan memulai sesi kendaraan berikutnya.
+  - **Kiosk Mode** — fullscreen tanpa title bar untuk deployment pada layar operasional.
+
+- **Demo Mode**
+  - Pengujian UI tanpa model AI.
+  - Simulasi aktivitas deteksi.
+  - Pemutaran video lokal tanpa memerlukan CCTV.
+  - Dry-run API untuk pengujian tanpa mengirim data ke backend.
 
 ---
 
 ## 📁 Struktur Proyek
 
-```
+```text
 pertamina_gui/
-├── main.py                     # entry point aplikasi
-├── assets/                     # logo, ikon, background (hasil export Figma)
-│   ├── style.qss
-│   ├── app_icon.ico / .png     # ikon title bar & taskbar aplikasi
-│   └── *.png
 │
-├── widgets/                    # kode UI (PyQt5)
-│   ├── design_tokens.py        # warna, gradient, helper bersama
-│   ├── page_verifikasi.py      # halaman "Verifikasi Plat Nomor"
-│   ├── page_monitoring.py      # halaman "Monitoring Plat & Postur"
-│   └── workers.py              # ANPRWorker & PostureWorker (QThread)
+├── main.py                       # Entry point aplikasi dan handler tombol
+├── config.py                     # Konfigurasi kamera, detector, API, dan path
+├── requirements.txt              # Python dependencies
 │
-└── detection/                  # inti sistem deteksi
-    ├── anpr/
-    │   ├── anpr_main.py        # konfigurasi & pipeline ANPR (SOURCE, model, dst)
-    │   ├── plate_utils.py      # normalisasi teks plat Indonesia
-    │   └── video_source.py     # wrapper VideoCapture (file & live-camera)
-    ├── pose/
-    │   ├── v6.py                # konfigurasi & tracking tag/postur (SOURCE, model, dst)
-    │   └── posture_detect.py    # klasifikasi postur dari keypoint
-    └── model/
-        ├── model.pt              # (taruh sendiri, tidak ikut di repo)
-        └── yolov8n-pose.pt       # (taruh sendiri, tidak ikut di repo)
+├── assets/                       # Logo, ikon, background, dan stylesheet
+│   ├── app_icon.png
+│   ├── app_icon.ico
+│   └── style.qss
+│
+├── widgets/                      # Komponen UI PyQt5
+│   ├── page_verifikasi.py         # Halaman verifikasi kendaraan
+│   ├── page_monitoring.py         # Halaman monitoring aktivitas
+│   ├── workers.py                 # CameraWorker & PostureWorker (QThread)
+│   ├── design_tokens.py          # Warna dan helper UI
+│   └── api_client.py             # REST API client
+│
+├── detection/                    # Engine dan logika deteksi
+│   ├── amt_detector.py           # Pipeline deteksi AMT dan safety tag
+│   ├── pose_engine.py            # ONNX Runtime / TensorRT inference
+│   ├── posture.py                # Klasifikasi postur tubuh
+│   ├── tag_roi_capture.py        # Capture ROI pemasangan tag
+│   ├── tank_climb_monitor.py     # Monitoring AMT naik/turun tangki
+│   ├── null_detector.py          # Detector kosong
+│   └── demo_detector.py          # Detector simulasi
+│
+├── models/                       # Model AI (tidak disertakan di repository)
+│   ├── yolov8n-pose.onnx
+│   └── yolov8n-pose.engine
+│
+├── tools/                        # Tools export, build, dan benchmark
+│   ├── export_pose_onnx.py       # Export YOLOv8-Pose ke ONNX
+│   ├── build_engine.sh           # Build TensorRT engine di Jetson
+│   ├── benchmark_engine.py       # Benchmark inference
+│   └── onvif_profiles.py         # Menampilkan profil kamera ONVIF
+│
+├── videos/                       # Video pengujian (opsional)
+│
+├── logs/                         # Log aplikasi dan API
+│
+└── dry_run/                      # Hasil pengujian tanpa upload API
 ```
-
-
 
 ---
 
 ## 🔧 Requirements
 
-- Python 3.9+
-- PyQt5
-- OpenCV (`opencv-python`)
-- Ultralytics (YOLOv8)
-- PyTorch
-- EasyOCR
-- NumPy
+### Software
 
-Instal semuanya:
+| Komponen | Versi / Keterangan |
+|---|---|
+| Python | 3.6 |
+| Operating System | Ubuntu untuk JetPack 4 |
+| Qt | 5.9 atau kompatibel |
+| PyQt5 | Versi dari repository Ubuntu |
+| OpenCV | Python OpenCV |
+| NumPy | Kompatibel dengan Python 3.6 |
+| ONNX Runtime | Versi yang kompatibel dengan Python 3.6 |
+| TensorRT | Bawaan NVIDIA JetPack |
+| PyCUDA | Untuk backend TensorRT |
+| ONVIF | onvif-zeep (opsional) |
+
+**Catatan:** Versi dependency harus disesuaikan dengan Python 3.6 dan JetPack 4. Jangan menggunakan versi library terbaru secara sembarangan karena banyak library modern sudah menghentikan dukungan Python 3.6.
+
+### Instalasi dependency
+
+Install komponen sistem:
 
 ```bash
-pip install PyQt5 opencv-python ultralytics torch easyocr numpy
+sudo apt-get update
+
+sudo apt-get install -y \
+    python3-pyqt5 \
+    python3-opencv \
+    python3-numpy \
+    python3-libnvinfer
 ```
 
-> Kalau punya GPU NVIDIA, install PyTorch versi CUDA-nya dulu (lihat
-> [pytorch.org](https://pytorch.org)) supaya inferensi jauh lebih cepat.
-> Tanpa GPU, aplikasi tetap jalan di CPU tapi lebih lambat.
+Install dependency Python sesuai versi yang kompatibel:
+
+```bash
+pip3 install -r requirements.txt
+```
+
+Untuk fitur ONVIF:
+
+```bash
+pip3 install onvif-zeep
+```
 
 ---
 
 ## 🚀 Instalasi
 
-1. **Clone repo ini**
-   ```bash
-   git clone <url-repo-ini>
-   cd pertamina_gui
-   ```
+### 1. Clone repository
 
-2. **Install dependency**
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+git clone <url-repository>
+cd pertamina_gui
+```
 
-3. **Taruh model & sumber video Anda sendiri:**
-   | File | Lokasi |
-   |---|---|
-   | Model deteksi plat (`model.pt`) | `detection/model/model.pt` |
-   | Model pose (`yolov8n-pose.pt` / `yolov8s-pose.pt` / dst.) | `detection/model/` |
-   | Video uji ANPR (opsional, kalau belum pakai kamera asli) | `detection/anpr/` |
-   | Video uji Postur (opsional) | `detection/pose/` |
+### 2. Install dependency
 
-4. **Sesuaikan sumber video** di dua file konfigurasi:
+```bash
+sudo apt-get install python3-pyqt5 python3-opencv python3-numpy
 
-   `detection/anpr/anpr_main.py`
-   ```python
-   SOURCE = str(Path(__file__).resolve().parent / "3.mp4")   # file video uji
-   # SOURCE = 0                                                # webcam
-   # SOURCE = "rtsp://user:pass@192.168.1.10:554/stream1"      # kamera IP/CCTV
-   ```
+pip3 install -r requirements.txt
+```
 
-   `detection/pose/v6.py`
-   ```python
-   SOURCE = str(Path(__file__).resolve().parent / "14.mp4")  # file video uji
-   # SOURCE = 0
-   # SOURCE = "rtsp://user:pass@192.168.1.11:554/stream1"
-   ```
+### 3. Siapkan model YOLOv8-Pose
+
+Model tidak disertakan dalam repository.
+
+Siapkan file model di folder:
+
+```text
+models/
+└── yolov8n-pose.onnx
+```
+
+Model dapat diperoleh dari proses export YOLOv8-Pose di PC.
+
+### 4. Konfigurasi aplikasi
+
+Edit `config.py` untuk menyesuaikan:
+
+- Sumber kamera.
+- Lokasi model.
+- Backend inference.
+- Modul detector.
+- API endpoint.
+- Folder penyimpanan gambar.
+- Parameter monitoring.
 
 ---
 
-## ▶️ Menjalankan
+## ▶️ Menjalankan Aplikasi
+
+### Mode normal
 
 ```bash
-python main.py
+python3 main.py
 ```
 
-Mode kios (fullscreen tanpa title bar, cocok untuk perangkat tertanam /
-layar kecil):
+Menggunakan video lokal:
 
 ```bash
-python main.py --kiosk
+python3 main.py --video videos/contoh.mp4
 ```
 
-Tekan `Esc` untuk keluar dari mode kios saat testing.
+Demo tanpa model AI:
+
+```bash
+python3 main.py --demo
+```
+
+Mode kiosk:
+
+```bash
+python3 main.py --kiosk
+```
+
+Demo dengan video tanpa mengirim data ke backend:
+
+```bash
+python3 main.py --video videos/contoh.mp4 --dry-run
+```
 
 ---
 
 ## 🧭 Alur Penggunaan
 
-1. Aplikasi terbuka di halaman **Verifikasi** — kamera ANPR otomatis
-   jalan, kolom nomor plat terisi otomatis dari hasil OCR. Indikator
-   **LIVE** & FPS muncul begitu video benar-benar mengalir.
-2. Operator boleh mengoreksi manual kalau bacaan OCR salah.
-3. Tekan **Verifikasi** → foto plat disimpan, ANPR **berhenti**, aplikasi
-   pindah ke halaman **Monitoring** dan deteksi postur mulai jalan.
-   Tekan **Monitoring** (tanpa Verifikasi) → cuma pindah halaman, ANPR
-   tetap jalan di background, deteksi postur belum dimulai.
-4. Di halaman Monitoring, setiap tag keselamatan yang selesai terpasang
-   otomatis masuk ke daftar (foto, waktu, durasi) — bisa diklik untuk
-   preview foto ukuran penuh (bisa di-fullscreen), atau dihapus kalau
-   salah tangkap (nomor tag sisanya otomatis urut ulang). Nomor plat
-   juga masih bisa direvisi di halaman ini.
-5. Tombol **Kembali** membawa balik ke halaman Verifikasi TANPA
-   menghentikan deteksi postur di background (ANPR tidak otomatis
-   menyala lagi — perlu Reset kalau mau verifikasi plat baru).
-6. Tombol **Reset** menghentikan semua proses deteksi dan memulai ulang
-   dari nol untuk kendaraan berikutnya.
+1. Aplikasi dibuka pada halaman **Verifikasi**. Kamera akan menampilkan preview kendaraan dan operator memasukkan nomor plat secara manual.
+
+2. Operator menekan tombol **Verifikasi** untuk mengambil gambar kendaraan dan memulai proses inspeksi. Jika API aktif, data GateIn dikirim ke backend.
+
+3. Aplikasi berpindah ke halaman **Monitoring**. PostureWorker menjalankan pipeline deteksi menggunakan model YOLOv8-Pose.
+
+4. Sistem memonitor aktivitas person dan safety tag:
+   - Dry Check: proses pemeriksaan tag.
+   - Installed: pemasangan tag selesai dan gambar ROI diambil.
+   - Climb: AMT terdeteksi naik tangki.
+   - Descend: AMT terdeteksi turun tangki.
+
+5. Aktivitas yang terdeteksi dimasukkan ke daftar monitoring beserta gambar dan metadata. Jika API aktif, aktivitas dikirim ke backend sesuai jenis aktivitasnya.
+
+6. Setelah aktivitas inspeksi selesai, operator menekan tombol **Verifikasi** pada halaman Monitoring untuk mengambil gambar GateOut dan mengirim data akhir ke backend.
+
+7. Tombol **Reset** digunakan untuk menghentikan proses deteksi dan memulai sesi kendaraan berikutnya.
 
 ---
 
@@ -183,87 +261,406 @@ Tekan `Esc` untuk keluar dari mode kios saat testing.
 
 | Parameter | Lokasi | Fungsi |
 |---|---|---|
-| `SOURCE` | `anpr_main.py` / `v6.py` | Sumber video (file / webcam / RTSP) |
-| `CONF_THRESHOLD` | `anpr_main.py` | Ambang keyakinan deteksi plat |
-| `OCR_EVERY_N_FRAME` | `anpr_main.py` | OCR dijalankan tiap N frame (biar tetap realtime) |
-| `CONF_THRESHOLD_DETECT` | `v6.py` | Ambang keyakinan deteksi orang |
-| `ALERT_SECONDS` | `v6.py` | Lama tag harus "diam" sebelum dianggap selesai terpasang |
-| `RATIO_JONGKOK` / `RATIO_MENUNDUK` | `v6.py` | Kalibrasi rasio tinggi tubuh untuk klasifikasi postur |
-| `MODEL_PATH` | `anpr_main.py` / `v6.py` | Lokasi file model `.pt` |
-| `ENABLE_SHADOWS` | `widgets/design_tokens.py` | Matikan efek shadow UI kalau lag di perangkat lemah |
+| `CAMERA_SOURCE` | `config.py` | Sumber kamera halaman Verifikasi |
+| `POSTURE_SOURCE` | `config.py` | Sumber kamera deteksi postur |
+| `POSE_MODEL_PATH` | `config.py` | Lokasi model ONNX / TensorRT |
+| `DETECTOR_MODULE` | `config.py` | Modul detector yang digunakan |
+| `API_URL` | `config.py` | Endpoint REST API |
+| `SEND_PLATE_AS_GATEIN` | `config.py` | Mengaktifkan pengiriman GateIn |
+| `RTSP_USE_GSTREAMER` | `config.py` | Menggunakan GStreamer untuk RTSP |
+| `TANK_LINE` | `detection/tank_climb_monitor.py` | Garis pembatas deteksi naik/turun tangki |
+| `ALERT_SECONDS` | `detection/amt_detector.py` | Durasi minimum aktivitas |
+| `CONFIRM_FRAMES` | `detection/amt_detector.py` | Jumlah frame konfirmasi |
+| `RATIO_*` | `detection/amt_detector.py` | Kalibrasi klasifikasi postur |
+| `ENABLE_SHADOWS` | `widgets/design_tokens.py` | Mengaktifkan atau mematikan shadow UI |
 
 ---
 
-## 🖥️ Deployment ke Perangkat Tertanam (Jetson)
+## 🤖 Detector Architecture
 
-### ⚠️ Soal hardware: Jetson Nano (2019) vs Jetson Orin Nano
+Aplikasi menggunakan sistem detector yang terpisah dari UI.
 
-Jetson Nano generasi awal (2019, chip Maxwell) sudah **end-of-life**,
-terkunci di JetPack 4.6 lama, dan sistem ini (2x YOLOv8 + EasyOCR + GUI
-PyQt5) akan **sangat berat** di situ — terutama EasyOCR.
+```text
+                PyQt5 Desktop Application
+                          |
+                          |
+                    PostureWorker
+                          |
+                          |
+                       Detector
+                          |
+                          |
+                    AMT Detector
+                          |
+             +------------+------------+
+             |            |            |
+          Posture       Safety Tag    Tank Monitor
+          Detection     Tracking      Climb/Descend
+             |            |            |
+             +------------+------------+
+                          |
+                          |
+                     Event Capture
+                          |
+                          |
+                       API Client
+                          |
+                          |
+                     REST Backend
+```
 
-**Rekomendasi: Jetson Orin Nano 8GB** (chip Ampere, ~15-40x lebih
-kencang dari Nano lama). Varian 4GB bisa dipakai tapi RAM-nya pas-pasan
-kalau 2 model + OCR + GUI jalan bergantian.
+### Detector yang tersedia
 
-### Checklist optimasi (urut dari paling berdampak)
+| Detector | Fungsi |
+|---|---|
+| `amt_detector.py` | Deteksi aktivitas AMT dan safety tag |
+| `null_detector.py` | Menonaktifkan deteksi |
+| `demo_detector.py` | Simulasi aktivitas untuk pengujian UI |
 
-1. **Export model ke TensorRT** (dampak paling besar, 3-5x lebih cepat)
-   — WAJIB dijalankan langsung di Jetson-nya, hasil export tidak bisa
-   dipindah dari PC biasa:
+Untuk menggunakan detector lain, implementasikan kontrak detector seperti pada `detection/null_detector.py`, kemudian atur `DETECTOR_MODULE` di `config.py`.
+
+---
+
+## 🧠 ONNX Runtime & TensorRT
+
+Karena deployment menggunakan Python 3.6, aplikasi tidak menjalankan Ultralytics atau PyTorch secara langsung.
+
+Sebagai gantinya, model YOLOv8-Pose dijalankan menggunakan ONNX Runtime atau TensorRT.
+
+### 1. Export model di PC
+
+Gunakan PC dengan Python yang kompatibel dengan Ultralytics:
+
+```bash
+pip install ultralytics
+
+python tools/export_pose_onnx.py yolov8n-pose.pt
+```
+
+Untuk ukuran input yang lebih kecil:
+
+```bash
+python tools/export_pose_onnx.py yolov8n-pose.pt 480
+```
+
+Salin file hasil export ke Jetson:
+
+```text
+models/yolov8n-pose.onnx
+```
+
+### 2. Menggunakan ONNX Runtime
+
+Untuk menjalankan model melalui ONNX Runtime:
+
+- ONNX Runtime GPU: menggunakan CUDA jika provider tersedia dan kompatibel.
+- ONNX Runtime CPU: alternatif jika GPU provider tidak tersedia.
+
+Install wheel yang sesuai dengan JetPack 4 dan Python 3.6. Jangan mengasumsikan `pip install onnxruntime-gpu` terbaru akan kompatibel.
+
+### 3. Menggunakan TensorRT
+
+TensorRT direkomendasikan untuk deployment pada Jetson Nano.
+
+Build engine langsung di Jetson:
+
+```bash
+bash tools/build_engine.sh models/yolov8n-pose.onnx
+```
+
+File hasil:
+
+```text
+models/yolov8n-pose.engine
+```
+
+Kemudian ubah konfigurasi:
+
+```python
+POSE_MODEL_PATH = "models/yolov8n-pose.engine"
+```
+
+**Penting:**
+
+- TensorRT engine harus dibuat pada perangkat target.
+- Engine terikat pada versi TensorRT, GPU, dan konfigurasi build.
+- Engine dari PC tidak dapat langsung digunakan pada Jetson Nano.
+- Gunakan input shape tetap untuk konfigurasi engine yang didukung.
+- TensorRT membutuhkan modul Python `tensorrt` dan PyCUDA untuk implementasi inference yang digunakan aplikasi.
+
+### 4. Benchmark
+
+Bandingkan performa ONNX dan TensorRT:
+
+```bash
+python3 tools/benchmark_engine.py models/yolov8n-pose.onnx
+```
+
+```bash
+python3 tools/benchmark_engine.py models/yolov8n-pose.engine
+```
+
+Pastikan provider CUDA aktif ketika menggunakan ONNX Runtime GPU.
+
+---
+
+## 📡 Integrasi REST API
+
+Aplikasi mengirim data inspeksi melalui HTTP POST dengan format multipart/form-data.
+
+Konfigurasi API berada di:
+
+```text
+config.py
+widgets/api_client.py
+```
+
+### Environment Variables
+
+API key disimpan melalui environment variable:
+
+```bash
+export PERTAMINA_API_KEY="isi-api-key"
+```
+
+Untuk Windows PowerShell:
+
+```powershell
+$env:PERTAMINA_API_KEY="isi-api-key"
+```
+
+Endpoint API:
+
+```python
+API_URL = "https://your-api-endpoint"
+```
+
+### Data yang dikirim
+
+| Aktivitas | activityType | Keterangan |
+|---|---|---|
+| Foto plat kendaraan | `GateIn` | Saat tombol Verifikasi di halaman Verifikasi ditekan |
+| AMT naik tangki | `Climb` | Aktivitas naik tangki |
+| Dry Check | `DryCheck` | Foto dan durasi pemeriksaan tag |
+| Tag Installed | `Sealing` | Foto pemasangan tag |
+| AMT turun tangki | `Descend` | Aktivitas turun tangki |
+| Foto kendaraan keluar | `GateOut` | Saat tombol Verifikasi di halaman Monitoring ditekan |
+
+Data dikirim dengan struktur:
+
+- `InspectionData`: metadata inspeksi dalam format JSON.
+- `ActivityImages`: kumpulan gambar aktivitas beserta `TagNumber`.
+
+`tagNumber` digunakan sebagai urutan aktivitas berdasarkan waktu.
+
+### Dry-run mode
+
+Untuk menguji proses tanpa mengirim data ke server:
+
+```bash
+python3 main.py --video videos/contoh.mp4 --dry-run
+```
+
+Hasil pengujian disimpan di:
+
+```text
+dry_run/
+└── <timestamp>/
+    ├── InspectionData.json
+    └── images/
+```
+
+---
+
+## 🎥 Demo dengan Video Lokal
+
+Aplikasi dapat diuji tanpa koneksi CCTV maupun backend.
+
+Siapkan folder video:
+
+```bash
+mkdir -p videos
+```
+
+Salin video pengujian ke folder tersebut, kemudian jalankan:
+
+```bash
+python3 main.py --video videos/contoh.mp4 --dry-run
+```
+
+Fitur demo video:
+
+- Video digunakan untuk halaman Verifikasi dan Monitoring.
+- Video diputar sesuai kecepatan aslinya.
+- Video diulang dari awal ketika selesai.
+- Frame dapat dilewati jika pemrosesan lebih lambat dari kecepatan video.
+- Hasil upload disimpan secara lokal melalui dry-run.
+
+Untuk pengujian UI tanpa model AI:
+
+```bash
+python3 main.py --demo
+```
+
+---
+
+## 📹 Integrasi CCTV melalui ONVIF
+
+Aplikasi mendukung konfigurasi kamera menggunakan protokol ONVIF.
+
+Atur konfigurasi di `config.py`:
+
+```python
+CAMERA_SOURCE = "onvif"
+POSTURE_SOURCE = "onvif"
+```
+
+Konfigurasi koneksi kamera:
+
+```python
+ONVIF_IP = "192.168.1.32"
+ONVIF_PORT = 10000
+
+ONVIF_USER = "username"
+ONVIF_PASS = "password"
+
+ONVIF_PROFILE = "auto"
+ONVIF_PREFER_WIDTH = 1280
+```
+
+Alternatif, kredensial dapat disimpan melalui environment variable:
+
+```bash
+export PERTAMINA_CCTV_USER="username"
+export PERTAMINA_CCTV_PASS="password"
+```
+
+### Melihat profil kamera
+
+Install dependency:
+
+```bash
+pip3 install onvif-zeep
+```
+
+Jalankan:
+
+```bash
+python3 tools/onvif_profiles.py
+```
+
+Script akan menampilkan profil kamera dan URL streaming yang tersedia.
+
+Parameter `ONVIF_PROFILE` mendukung:
+
+- `auto`: memilih profil berdasarkan resolusi preferensi.
+- Nomor profil.
+- Potongan nama profil.
+
+Jika kamera menggunakan H.265, pastikan konfigurasi decoder mendukung codec tersebut.
+
+---
+
+## 🖥️ Deployment ke NVIDIA Jetson Nano 4GB
+
+Aplikasi dirancang untuk berjalan pada Jetson Nano 4GB dengan JetPack 4.
+
+### Konfigurasi yang direkomendasikan
+
+| Komponen | Rekomendasi |
+|---|---|
+| Hardware | NVIDIA Jetson Nano 4GB |
+| JetPack | 4.6.x |
+| Python | 3.6 |
+| Qt | 5.9.x |
+| Inference | TensorRT |
+| Model | YOLOv8n-Pose |
+| Input resolution | 416 atau 480 |
+| Storage | SSD jika tersedia |
+
+### Optimasi performa
+
+1. **Gunakan TensorRT**
+
+   Build model `.engine` langsung di Jetson untuk memanfaatkan GPU NVIDIA.
+
+2. **Gunakan model ringan**
+
+   Mulai dari YOLOv8n-Pose. Hindari model berukuran medium atau large karena keterbatasan RAM.
+
+3. **Kurangi resolusi input**
+
+   Coba ukuran 480 atau 416 jika performa belum mencukupi. Pastikan akurasi deteksi masih sesuai kebutuhan.
+
+4. **Aktifkan mode performa maksimum**
+
    ```bash
-   yolo export model=detection/model/model.pt format=engine half=True
-   yolo export model=detection/model/yolov8n-pose.pt format=engine half=True
-   ```
-   Lalu ganti `MODEL_PATH` di `anpr_main.py` dan `v6.py` ke file
-   `.engine` hasil export — `ultralytics.YOLO()` otomatis bisa
-   membacanya, tidak perlu ubah kode lain.
-
-2. **Install PyTorch versi resmi NVIDIA**, bukan `pip install torch`
-   biasa (itu tidak teroptimasi CUDA untuk ARM64 Jetson, jalan di CPU
-   meski ada GPU). Install lewat JetPack SDK Manager atau wheel khusus
-   Jetson dari forum NVIDIA (sesuaikan versi JetPack-nya). Cek dengan:
-   ```bash
-   python3 -c "import torch; print(torch.cuda.is_available())"  # harus True
+   sudo nvpmodel -m 0
+   sudo jetson_clocks
    ```
 
-3. **Kecilkan resolusi inferensi** — turunkan `IMG_SIZE` di
-   `anpr_main.py` dan `INFER_IMGSZ` di `v6.py` (mis. dari 640 ke 480
-   atau 416), sambil dicek akurasinya masih cukup.
+5. **Tambahkan swap**
 
-4. **EasyOCR paling berat** — naikkan `OCR_EVERY_N_FRAME` di
-   `anpr_main.py` (mis. dari 2 ke 4-5; akurasi tetap terjaga karena ada
-   voting antar-frame). Kalau masih berat, pertimbangkan ganti ke OCR
-   yang lebih ringan.
+   Jetson Nano memiliki RAM 4GB yang digunakan bersama CPU dan GPU. Swap dapat membantu mengurangi risiko kehabisan memori saat build engine dan menjalankan aplikasi.
 
-5. **Matikan efek shadow UI**: set `ENABLE_SHADOWS = False` di
-   `widgets/design_tokens.py`.
+6. **Gunakan GStreamer untuk RTSP**
 
-6. **Setup OS Jetson-nya:**
-   - Power mode maksimal: `sudo nvpmodel -m 0`
-   - Pasang kipas aktif (performa maksimal = panas → throttling kalau
-     tanpa pendingin)
-   - Boot & simpan project dari SSD (NVMe/USB3), **bukan microSD** —
-     microSD jadi bottleneck I/O
-   - Tambahkan swap file kalau RAM sering penuh (terutama varian 4GB)
-
-7. **Install PyQt5 lewat `apt`** (bukan `pip`) untuk hindari waktu
-   compile yang lama di ARM:
-   ```bash
-   sudo apt-get install python3-pyqt5
+   ```python
+   RTSP_USE_GSTREAMER = True
    ```
 
-8. Jalankan dengan `python3 main.py --kiosk`. Cek resolusi layar dengan
-   `xrandr`, sesuaikan `MIN_WIDTH`/`MIN_HEIGHT` di `main.py` kalau perlu.
+   Gunakan konfigurasi pipeline yang sesuai dengan codec kamera.
 
-> **Catatan desain:** sistem ini sudah dirancang hemat resource dari
-> awal — ANPR dan deteksi Postur sengaja **tidak pernah jalan
-> bersamaan** (cuma 1 model AI aktif dalam satu waktu), jadi beban
-> puncaknya sudah jauh lebih ringan dibanding menjalankan keduanya
-> terus-menerus.
+7. **Matikan efek shadow UI**
+
+   ```python
+   ENABLE_SHADOWS = False
+   ```
+
+8. **Sesuaikan garis deteksi tangki**
+
+   ```python
+   TANK_LINE = ...
+   ```
+
+   Nilai garis harus dikalibrasi berdasarkan sudut dan resolusi CCTV yang digunakan.
+
+---
+
+## 🛠️ Troubleshooting
+
+| Masalah | Kemungkinan penyebab | Solusi |
+|---|---|---|
+| Model ONNX berjalan di CPU | CUDA provider tidak tersedia | Periksa instalasi ONNX Runtime GPU |
+| TensorRT engine gagal dimuat | Engine tidak kompatibel | Build ulang di Jetson target |
+| RTSP mengalami delay | Decoder atau buffering | Aktifkan GStreamer dan optimalkan pipeline |
+| Deteksi AMT tidak terpicu | Garis tangki tidak sesuai | Kalibrasi `TANK_LINE` |
+| UI mengalami lag | Resource Jetson terbatas | Matikan shadow dan kurangi resolusi |
+| API mengembalikan 401/403 | API key atau otorisasi salah | Periksa environment variable dan akses API |
+| Kamera ONVIF tidak ditemukan | Port, kredensial, atau jaringan | Periksa koneksi dan konfigurasi ONVIF |
+
+### Debug API
+
+Debug API dapat diaktifkan melalui konfigurasi `API_DEBUG`.
+
+Matikan melalui:
+
+```bash
+export PERTAMINA_API_DEBUG=0
+```
+
+Log disimpan pada:
+
+```text
+logs/api_debug.log
+```
+
+Informasi yang dicatat meliputi URL, header (API key disamarkan), field multipart, file gambar, status response, dan waktu respons.
 
 ---
 
 ## 📄 Lisensi
 
 Internal project — Pertamina Patra Niaga.
+
+Penggunaan, distribusi, dan modifikasi mengikuti kebijakan internal perusahaan.

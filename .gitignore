@@ -24,3 +24,8 @@ env/
 Thumbs.db
 .vscode/
 .idea/
+
+models/*.onnx
+captured_plates/
+captured_tags/
+__pycache__/

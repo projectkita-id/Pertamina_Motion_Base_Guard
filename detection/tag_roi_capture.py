@@ -3,7 +3,7 @@ Capture KEDUA pemasangan tag: foto area ROI setelah tag selesai terpasang.
 
 Latar belakang
 --------------
-Logika capture BAWAAN (v6.TagInstallationTracker) mengambil 1 foto saat
+Logika capture BAWAAN (TagInstallationTracker di amt_detector.py) mengambil 1 foto saat
 petugas mulai memasang tag (menunduk/jongkok >= ALERT_SECONDS) -- itu
 "capture pertama" dan TIDAK diubah sama sekali.
 
@@ -21,11 +21,11 @@ Modul ini menambahkan "capture kedua" yang berjalan PARALEL:
     3. Kembali ke langkah 1 setiap kali ada pemasangan tag berikutnya.
 
 Cara modul ini tahu kapan "mulai memasang" & "selesai": cukup MEMBACA
-tag_tracker.tracker_data[tid]["is_installing"] milik v6 (read-only) --
+tag_tracker.tracker_data[tid]["is_installing"] milik amt_detector (read-only) --
 jadi definisi "sedang memasang tag" dijamin SAMA PERSIS dengan capture
 bawaan, tanpa menduplikasi logika deteksinya.
 
-Pemakaian (lihat widgets/workers.py -> PostureWorker.run):
+Pemakaian (lihat detection/amt_detector.py):
 
     roi = TagROICapture(save_dir=tag_tracker.save_dir)
     ...
